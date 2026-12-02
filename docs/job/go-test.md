@@ -100,6 +100,14 @@ nancy asks the Sonatype Guide API about every dependency `go list -json -deps ./
 dependencies that `.nancy-ignore` and `.nancy-ignore.generated` do not exclude fail the job, and so does a
 failing `go list`.
 
+A positive `Vulnerable Dependencies` count in Nancy's summary confirms findings using the same
+pattern as [Marge's CVE rule](https://github.com/giantswarm/marge/blob/main/rules/cve-fix-on-base.yaml).
+After `go list` succeeds and the scan output is captured, the step prints the standalone marker
+`NANCY_FINDINGS_CONFIRMED` and fails. Scanner errors, zero findings, failed dependency enumeration,
+and failed log capture never emit that marker. Nancy runs without terminal colors to keep the
+summary readable by automation. A trusted listener can use the marker and summary to request the
+repository's vulnerability fixer; the test job itself receives no GitHub write credentials for this.
+
 nancy caches each dependency's report for 12 hours. The job keeps that cache (`~/.cache/nancy`) in a
 CircleCI cache per branch and 12-hour window, so a dependency costs Sonatype Guide credits once per window
 instead of once per build, and a build whose dependencies are all cached scans while the API is unavailable.

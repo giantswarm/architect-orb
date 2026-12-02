@@ -69,15 +69,65 @@ STUB
 }
 
 @test "vulnerable dependencies fail the step" {
-  NANCY_OUTPUT="Vulnerable Dependencies 1" NANCY_EXIT=1 run bash -eo pipefail "${SCRIPT}"
+  NANCY_OUTPUT="┃ Vulnerable Dependencies ┃ 1 ┃" NANCY_EXIT=1 run bash -eo pipefail "${SCRIPT}"
   [ "$status" -eq 1 ]
   [[ "$output" != *"NOT SCANNED"* ]]
+  [[ "$output" == *"NANCY_FINDINGS_CONFIRMED"* ]]
+  [[ "$(cat "${NANCY_ARGS}")" == *"--no-color"* ]]
   grep -q 'failures="1"' "${JUNIT}"
+}
+
+@test "multiple vulnerable dependencies retain nancy's exit code and confirm findings" {
+  NANCY_OUTPUT="┃ Vulnerable Dependencies ┃ 12 ┃" NANCY_EXIT=12 run bash -eo pipefail "${SCRIPT}"
+  [ "$status" -eq 12 ]
+  [[ "$output" == *"NANCY_FINDINGS_CONFIRMED"* ]]
+  grep -q '<failure message="nancy found vulnerable dependencies' "${JUNIT}"
+}
+
+@test "zero vulnerable dependencies do not confirm findings" {
+  NANCY_OUTPUT="┃ Vulnerable Dependencies ┃ 0 ┃" run bash -eo pipefail "${SCRIPT}"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"NANCY_FINDINGS_CONFIRMED"* ]]
+}
+
+@test "an unexplained scanner failure is not a vulnerability finding" {
+  NANCY_OUTPUT="Error: invalid input mentioning CVE-2026-1234" NANCY_EXIT=1 run bash -eo pipefail "${SCRIPT}"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"NANCY_FINDINGS_CONFIRMED"* ]]
+}
+
+@test "a failed dependency enumeration never confirms a partial scan's findings" {
+  GO_EXIT=2 NANCY_OUTPUT="┃ Vulnerable Dependencies ┃ 1 ┃" NANCY_EXIT=1 run bash -eo pipefail "${SCRIPT}"
+  [ "$status" -eq 2 ]
+  [[ "$output" != *"NANCY_FINDINGS_CONFIRMED"* ]]
+  grep -q '<failure message="go list failed' "${JUNIT}"
+}
+
+@test "a failed log capture cannot confirm findings" {
+  NANCY_RESULTS="${BATS_TEST_TMPDIR}" NANCY_OUTPUT="┃ Vulnerable Dependencies ┃ 1 ┃" NANCY_EXIT=1 \
+    run bash -eo pipefail "${SCRIPT}"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"NANCY_FINDINGS_CONFIRMED"* ]]
+  grep -q '<failure message="nancy output could not be recorded' "${JUNIT}"
+}
+
+@test "a clean scan replaces evidence from an earlier scan" {
+  printf '%s\n' '┃ Vulnerable Dependencies ┃ 1 ┃' > "${NANCY_RESULTS}"
+  run bash -eo pipefail "${SCRIPT}"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"NANCY_FINDINGS_CONFIRMED"* ]]
+}
+
+@test "a positive finding still fails when nancy's count wraps its process exit code" {
+  NANCY_OUTPUT="┃ Vulnerable Dependencies ┃ 256 ┃" NANCY_EXIT=0 run bash -eo pipefail "${SCRIPT}"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"NANCY_FINDINGS_CONFIRMED"* ]]
 }
 
 @test "an exhausted Sonatype Guide quota passes the step but says nothing was scanned, with the status and the reset date" {
   GUIDE_TOKEN=guide-token-value NANCY_OUTPUT="${GUIDE_ERROR}" NANCY_EXIT=1 run bash -eo pipefail "${SCRIPT}"
   [ "$status" -eq 0 ]
+  [[ "$output" != *"NANCY_FINDINGS_CONFIRMED"* ]]
   [[ "$output" == *"NOT SCANNED: no Go dependency was checked"* ]]
   [[ "$output" == *"Sonatype Guide answered HTTP 402 CREDIT_LIMIT_EXCEEDED: 0.1 credits left on the paid tier, the quota resets on 2026-10-28"* ]]
   grep -q '<failure message="NOT SCANNED: .*HTTP 402 CREDIT_LIMIT_EXCEEDED.*2026-10-28' "${JUNIT}"

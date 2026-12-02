@@ -109,12 +109,13 @@ guide_error_reason() {
 go list -json -deps ./... \
   | nancy sleuth --skip-update-check \
     --db-cache-path "$cache_dir" \
-    --quiet --exclude-vulnerability-file ./.nancy-ignore \
+    --quiet --no-color --exclude-vulnerability-file ./.nancy-ignore \
     --additional-exclude-vulnerability-files ./.nancy-ignore.generated 2>&1 \
   | tee "$results"
 statuses=("${PIPESTATUS[@]}")
 go_list_result=${statuses[0]}
 nancy_result=${statuses[1]}
+log_result=${statuses[2]}
 
 # The cache is saved under a key that ends in its checksum: a scan that added
 # reports saves a new cache, one that added none (or could not run) saves
@@ -125,6 +126,24 @@ cat "$cache_dir"/* 2>/dev/null | sha256sum > "$cache_state"
 if [[ "$go_list_result" -ne 0 ]]; then
   write_junit 1 "go list failed (exit code ${go_list_result}), no dependency was scanned"
   exit "$go_list_result"
+fi
+
+if [[ "$log_result" -ne 0 ]]; then
+  write_junit 1 "nancy output could not be recorded (exit code ${log_result})"
+  exit "$log_result"
+fi
+
+# Match the same positive summary count as marge's cve-fix-on-base rule.
+# An exit code alone is ambiguous: nancy uses it for both a finding count
+# and scanner errors. Emit this marker only after a complete dependency
+# enumeration and captured scan, so trusted automation can request a fix
+# without giving GitHub write credentials to this test job.
+if grep -qE 'Vulnerable Dependencies[[:space:]]*┃[[:space:]]*[1-9]' "$results"; then
+  echo "NANCY_FINDINGS_CONFIRMED"
+  write_junit 1 "nancy found vulnerable dependencies (exit code ${nancy_result})"
+  # nancy's vulnerable-dependency count can wrap the process exit code to 0.
+  [[ "$nancy_result" -ne 0 ]] || nancy_result=1
+  exit "$nancy_result"
 fi
 
 if [[ "$nancy_result" -eq 0 ]]; then
