@@ -53,8 +53,7 @@ SUDO
 }
 
 @test "installs a tarball when the plain binary asset is absent" {
-  export RAW_HTTP_STATUS=404 RAW_EXIT_STATUS=22
-  run bash "${SCRIPT}"
+  run env RAW_HTTP_STATUS=404 RAW_EXIT_STATUS=22 bash "${SCRIPT}"
   [ "${status}" -eq 0 ]
   [[ "${output}" == *apptestctl-fixture* ]]
   [ "$(wc -l < "${CURL_CALLS}")" -eq 2 ]
@@ -62,8 +61,7 @@ SUDO
 }
 
 @test "does not fall back on a network failure" {
-  export RAW_HTTP_STATUS=000 RAW_EXIT_STATUS=7
-  run bash "${SCRIPT}"
+  run env RAW_HTTP_STATUS=000 RAW_EXIT_STATUS=7 bash "${SCRIPT}"
   [ "${status}" -eq 7 ]
   [ "$(wc -l < "${CURL_CALLS}")" -eq 1 ]
   [ ! -e "${TEST_BIN}/apptestctl" ]
@@ -71,16 +69,14 @@ SUDO
 }
 
 @test "does not fall back on an HTTP error other than a missing asset" {
-  export RAW_HTTP_STATUS=503 RAW_EXIT_STATUS=22
-  run bash "${SCRIPT}"
+  run env RAW_HTTP_STATUS=503 RAW_EXIT_STATUS=22 bash "${SCRIPT}"
   [ "${status}" -eq 22 ]
   [ "$(wc -l < "${CURL_CALLS}")" -eq 1 ]
   [ ! -e "${TEST_BIN}/apptestctl" ]
 }
 
 @test "fails when the tarball download fails" {
-  export RAW_HTTP_STATUS=404 RAW_EXIT_STATUS=22 ARCHIVE_EXIT_STATUS=22
-  run bash "${SCRIPT}"
+  run env RAW_HTTP_STATUS=404 RAW_EXIT_STATUS=22 ARCHIVE_EXIT_STATUS=22 bash "${SCRIPT}"
   [ "${status}" -eq 22 ]
   [ ! -e "${TEST_BIN}/apptestctl" ]
   [ -z "$(find . -name '.build_apptestctl.*' -print)" ]
