@@ -34,10 +34,6 @@ steps:
         sudo mv linux-amd64/helm /usr/local/bin/
   - run:
       name: "architect/integration-test-install-tools: Install apptestctl"
-      command: |
-        URL="https://github.com/giantswarm/apptestctl/releases/download/<< parameters.apptestctl-version >>/apptestctl-<< parameters.apptestctl-version >>-linux-amd64.tar.gz"
-        echo "URL: $URL"
-        curl -Ls --output ./apptestctl.tar.gz --retry 3 --retry-all-errors $URL
-        tar xzvf apptestctl.tar.gz
-        chmod u+x apptestctl-<< parameters.apptestctl-version >>-linux-amd64/apptestctl
-        sudo mv apptestctl-<< parameters.apptestctl-version >>-linux-amd64/apptestctl /usr/local/bin
+      environment:
+        PARAM_APPTESTCTL_VERSION: << parameters.apptestctl-version >>
+      command: <<include(scripts/integration-test-install-apptestctl.sh)>>
