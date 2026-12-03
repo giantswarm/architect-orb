@@ -37,33 +37,35 @@ workflows:
 
 A 0.x tag (`0.15.0`, `v0.15.0`, `0.15.0-<sha>`) takes the legacy path. Up to app-test-suite 0.15 the
 tool created its own kind cluster (through the Docker socket) and was started by the `dats.sh` wrapper
-script downloaded from the app-test-suite repository. The default tag is still 0.15.1, so this is the
-default path, and it is unchanged.
+script downloaded from the app-test-suite repository. Set `app-test-suite_container_tag: "0.15.1"`
+to keep this path; the wrapper version remains `v0.15.1`.
 
 Any other tag (1.x, `latest`) takes the kind path. app-test-suite 1.0 and later no longer provision
 clusters and no longer ship `dats.sh`: the caller provides a kubeconfig. The job installs `kind`, creates
 a cluster, writes its kubeconfig to `kube.config` in the working directory, runs the app-test-suite image
 directly with `--cluster-kubeconfig kube.config --cluster-type kind --cluster-version <kubernetes
-version>`, and deletes the cluster afterwards (also when the tests fail). Setting the tag is all a
-repository needs to opt in:
+version>`, and deletes the cluster afterwards (also when the tests fail). The default container tag
+is `1.1.1`, so this is the default path:
 
 ```yaml
       - architect/run-tests-with-ats:
           name: execute chart tests
-          app-test-suite_container_tag: "1.1.1"
           requires:
             - push-to-catalog
 ```
 
-A repository that pins a 0.x tag keeps the legacy path also when the default tag moves to 1.x.
+A repository that pins a 0.x container tag keeps the legacy path.
 
 Migrating a repository to app-test-suite 1.x also touches files in the repository: the
 `.ats/main.yaml` keys that selected a cluster per scenario (`smoke-tests-cluster-type`,
 `upgrade-tests-cluster-type`, `*-cluster-config-file`, ...) are gone (1.1.1 and later ignore them
 with a warning; a kind configuration moves to [`kind_config`](#kind_config-optional-string-default)),
 `tests/ats/Pipfile` becomes `pyproject.toml` + `uv.lock`, and tests that deployed the chart through
-an `App` CR install it with Helm. See the app-test-suite [CHANGELOG](https://github.com/giantswarm/app-test-suite/blob/main/CHANGELOG.md)
-for the full list.
+an `App` CR install it with Helm. Replace `app-tests-pytest-tests-dir` or
+`app-tests-gotest-tests-dir` with `tests-dir`. Set `app-tests-deploy-namespace` to the namespace
+the chart needs. Consumers without an explicit 0.x container pin must make these changes before
+upgrading the orb. See the app-test-suite
+[CHANGELOG](https://github.com/giantswarm/app-test-suite/blob/main/CHANGELOG.md) for the full list.
 
 ## Parameters
 
@@ -105,7 +107,7 @@ This parameter allows to specify the used container tag of app-test-suite.
 It also picks the path: 0.x takes the legacy `dats.sh` path, any other tag the kind path. See
 [Two paths](#two-paths-who-creates-the-test-cluster).
 
-(Default: "0.15.1")
+(Default: "1.1.1")
 
 ### additional_app-test-suite_flags
 
