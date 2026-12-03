@@ -13,7 +13,7 @@ parameters:
       tag picks the path: 0.x takes the legacy dats.sh path, any other tag (1.x) creates a kind
       cluster in the job and runs the image directly against it. See the command parameter.
     type: string
-    default: "0.15.1"
+    default: "1.1.1"
   additional_app-test-suite_flags:
     description: "Additional app-test-suite flags to use"
     type: string
