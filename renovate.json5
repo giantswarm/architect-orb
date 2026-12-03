@@ -148,6 +148,11 @@
   ],
   packageRules: [
     {
+      description: 'Keep the legacy dats.sh wrapper on app-test-suite 0.x',
+      matchPackageNames: ['giantswarm/app-test-suite'],
+      allowedVersions: '<1.0.0',
+    },
+    {
       description: 'Only allow -circleci tagged versions of app-build-suite',
       matchPackageNames: [
         'gsoci.azurecr.io/giantswarm/app-build-suite',
