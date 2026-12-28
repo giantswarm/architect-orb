@@ -1,3 +1,10 @@
+parameters:
+  prune_build_cache:
+    default: false
+    description: |
+      Give the restored Go build cache entries a time of 2 days ago, so that
+      `go-cache-save` with the same option can delete those the job did not use.
+    type: boolean
 steps:
   - run:
       name: Pin GOCACHE
@@ -21,3 +28,9 @@ steps:
       keys:
         - go-build-cache-v3-{{ checksum "/tmp/go-cache-version" }}-{{ checksum "go.sum" }}
         - go-build-cache-v3-{{ checksum "/tmp/go-cache-version" }}-
+  - when:
+      condition: << parameters.prune_build_cache >>
+      steps:
+        - run:
+            name: "architect/go-cache-restore: Reset the times of the Go build cache entries"
+            command: <<include(scripts/go-build-cache-age.sh)>>

@@ -1,0 +1,167 @@
+#!/usr/bin/env bats
+# Tests of src/scripts/go-build-cache-age.sh and go-build-cache-prune.sh, the
+# two halves of prune_build_cache. The first test runs the real go command, the
+# rest use hand-made entries. It needs the architect executor's go.
+
+setup() {
+  AGE="${BATS_TEST_DIRNAME}/../scripts/go-build-cache-age.sh"
+  PRUNE="${BATS_TEST_DIRNAME}/../scripts/go-build-cache-prune.sh"
+  export GOCACHE="${BATS_TEST_TMPDIR}/go-build"
+  export GO_BUILD_CACHE_MARKER="${BATS_TEST_TMPDIR}/marker"
+}
+
+# An output entry: output <hash> <content>
+output() {
+  mkdir -p "${GOCACHE}/${1:0:2}"
+  echo "$2" > "${GOCACHE}/${1:0:2}/$1-d"
+}
+
+# An action entry in Go's format: action <hash> <output hash>
+action() {
+  mkdir -p "${GOCACHE}/${1:0:2}"
+  printf 'v1 %s %s %20d %20d\n' "$1" "$2" 1 1 > "${GOCACHE}/${1:0:2}/$1-a"
+}
+
+entry_count() {
+  find "${GOCACHE}" -name '*-[ad]' | wc -l
+}
+
+# The compile commands that the job's work on package a needs.
+compiles_of_a() {
+  {
+    go test -x ./a
+    go list -x -export -compiled ./a
+    GOOS=darwin GOARCH=arm64 go build -x -o /dev/null ./a
+  } 2>&1 | grep -c '/compile ' || true
+}
+
+compiles_of_b() {
+  go build -x -o /dev/null ./b 2>&1 | grep -c '/compile ' || true
+}
+
+@test "the go command finds all that the job used, and only that, after the prune" {
+  export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-p=2 GOMEMLIMIT=2GiB
+  mkdir -p "${BATS_TEST_TMPDIR}/module/a" "${BATS_TEST_TMPDIR}/module/b"
+  cd "${BATS_TEST_TMPDIR}/module"
+  printf 'module example.test/prune\n\ngo 1.24\n' > go.mod
+  printf 'package main\n\nimport "strings"\n\nfunc up(s string) string { return strings.ToUpper(s) }\n\nfunc main() { println(up("a")) }\n' > a/main.go
+  printf 'package main\n\nimport "testing"\n\nfunc TestUp(t *testing.T) {\n\tif up("a") != "A" {\n\t\tt.Fatal("not upper case")\n\t}\n}\n' > a/main_test.go
+  printf 'package main\n\nimport (\n\t"encoding/json"\n\t"os"\n)\n\nfunc main() { _ = json.NewEncoder(os.Stdout).Encode("b") }\n' > b/main.go
+
+  # The job that saved the archive.
+  mkdir "${GOCACHE}"
+  compiles_of_a
+  go build -o /dev/null ./b
+  # Without trim.txt the next go command runs Go's own trim.
+  rm "${GOCACHE}/trim.txt"
+
+  bash "${AGE}"
+  restored="$(entry_count)"
+  # A comment gives new actions with outputs that the cache already has.
+  echo '// changed' >> a/main.go
+  compiles_of_a
+  [ -f "${GOCACHE}/trim.txt" ]
+  [ "$(entry_count)" -ge "${restored}" ]
+  before="$(entry_count)"
+
+  run bash "${PRUNE}"
+  echo "${output}"
+  [ "${status}" -eq 0 ]
+  [ "$(entry_count)" -lt "${before}" ]
+
+  [ "$(compiles_of_a)" -eq 0 ]
+  [ "$(compiles_of_b)" -gt 0 ]
+}
+
+@test "entries that keep the reset time go, used and new entries stay" {
+  output aa11 unused
+  action aa22 aa11
+  output bb11 used
+  bash "${AGE}"
+  touch "${GOCACHE}/bb/bb11-d"
+  output cc11 new
+
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"Deleted 2 Go build cache entries that this job did not use, kept 2."* ]]
+  [[ "${output}" =~ "Size of the Go build cache: "[0-9.]+[KMG]?" before, "[0-9.]+[KMG]?" after." ]]
+  [ ! -e "${GOCACHE}/aa/aa11-d" ]
+  [ ! -e "${GOCACHE}/aa/aa22-a" ]
+  [ -e "${GOCACHE}/bb/bb11-d" ]
+  [ -e "${GOCACHE}/cc/cc11-d" ]
+}
+
+@test "an old output that a new action names stays" {
+  output aa11 same
+  bash "${AGE}"
+  action bb22 aa11
+
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${GOCACHE}/aa/aa11-d")" = "same" ]
+}
+
+@test "an executable entry, a directory, goes or stays whole" {
+  mkdir -p "${GOCACHE}/aa/aa11-d" "${GOCACHE}/bb/bb11-d"
+  # The names inside the directories look like entries themselves.
+  echo unused > "${GOCACHE}/aa/aa11-d/tool-d"
+  echo used > "${GOCACHE}/bb/bb11-d/tool-d"
+  # The job that saved the archive wrote this file long ago.
+  touch -d "2020-01-01 00:00:00" "${GOCACHE}/bb/bb11-d/tool-d"
+  bash "${AGE}"
+  touch "${GOCACHE}/bb/bb11-d"
+
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"Deleted 1 "*"kept 1."* ]]
+  [ ! -e "${GOCACHE}/aa/aa11-d" ]
+  [ -e "${GOCACHE}/bb/bb11-d/tool-d" ]
+}
+
+@test "files that Go's trim does not treat as entries stay" {
+  output aa11 unused
+  mkdir -p "${GOCACHE}/fuzz/aa"
+  local others=(trim.txt README fuzz/corpus-a fuzz/aa/corpus-d aa/other)
+  for file in "${others[@]}"; do
+    touch -d "2020-01-01 00:00:00" "${GOCACHE}/${file}"
+  done
+  bash "${AGE}"
+
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+  [ ! -e "${GOCACHE}/aa/aa11-d" ]
+  for file in "${others[@]}"; do
+    [ -e "${GOCACHE}/${file}" ]
+  done
+}
+
+@test "a job that restored nothing deletes nothing" {
+  run bash "${AGE}"
+  [ "${status}" -eq 0 ]
+  output aa11 new
+
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"Deleted 0 "*"kept 1."* ]]
+  [ -e "${GOCACHE}/aa/aa11-d" ]
+}
+
+@test "a missing or an empty cache directory is not an error" {
+  bash "${AGE}"
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+
+  mkdir "${GOCACHE}"
+  bash "${AGE}"
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"Deleted 0 "*"kept 0."* ]]
+}
+
+@test "without a reset the prune deletes nothing, however old the entries are" {
+  output aa11 old
+  touch -d "2020-01-01 00:00:00" "${GOCACHE}/aa/aa11-d"
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+  [ -e "${GOCACHE}/aa/aa11-d" ]
+}

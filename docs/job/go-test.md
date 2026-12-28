@@ -13,6 +13,10 @@ This job:
 - Runs [`nancy`](#dependency-scanning-with-nancy) against the codebase to check for known vulnerabilities in code
   dependencies.
 
+The `prune_build_cache` parameter (default: `false`) saves only the Go build cache entries that the job used. This
+job shares its cache with `go-build`, so read
+[the limit of the option](go-build.md#pruning-the-build-cache) before you set it.
+
 ## Build metadata
 
 `.ldflags` sets string variables of the module's `pkg/project` package (`$(go list <path>)/pkg/project`):

@@ -86,6 +86,14 @@ parameters:
       to resolve sources.
     type: boolean
     default: true
+  prune_build_cache:
+    default: false
+    description: |
+      Save only the Go build cache entries that this job used, instead of all
+      that it restored. The jobs that share the cache must do the same work, or
+      only one of them must save. See
+      https://github.com/giantswarm/architect-orb/blob/main/docs/job/go-build.md#pruning-the-build-cache
+    type: boolean
 executor: "architect"
 resource_class: "<< parameters.resource_class >>"
 steps:
@@ -104,7 +112,8 @@ steps:
                 git fetch --tags --depth="$depth"
               fi
   - tools-info
-  - go-cache-restore
+  - go-cache-restore:
+      prune_build_cache: << parameters.prune_build_cache >>
   - go-build:
       binary: << parameters.binary >>
       path: << parameters.path >>
@@ -143,4 +152,5 @@ steps:
             root: .
             paths:
               - ./.platforms
-  - go-cache-save
+  - go-cache-save:
+      prune_build_cache: << parameters.prune_build_cache >>
