@@ -38,6 +38,18 @@ rm -f "${marker}"
 saved="${GOCACHE}/architect-cache-fingerprint.txt"
 if [[ -f "${saved}" ]] && current="$(fingerprint)" && [[ "$(cat "${saved}")" == "${current}" ]]; then
   echo "Exact hit: this is the cache of the job's own key, and CircleCI skips its save. The entry times stay as they are."
+  # The restored files have the times they had at the save (observed in CircleCI
+  # jobs), and this key never gets a new archive. Once it is older than 5 days,
+  # the job's first go command would delete all that it did not use itself. Go
+  # cleans up at most once a day and keeps the time of the last cleanup in
+  # trim.txt, so a current time there prevents it.
+  # Remove the file first: a write through a link would change another file.
+  trim="${GOCACHE}/trim.txt"
+  if { rm -f "${trim}" && date +%s > "${trim}"; } 2>/dev/null; then
+    echo "Go's own cleanup is off for this job."
+  else
+    echo "Could not write ${trim}: Go can delete the entries that are older than 5 days."
+  fi
   exit 0
 fi
 

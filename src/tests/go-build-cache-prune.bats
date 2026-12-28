@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests of src/scripts/go-build-cache-age.sh and go-build-cache-prune.sh, the
-# two halves of prune_build_cache. The first test runs the real go command, the
-# rest use hand-made entries. It needs the architect executor's go.
+# two halves of prune_build_cache. The first two tests run the real go command,
+# the rest use hand-made entries. They need the architect executor's go.
 
 setup() {
   AGE="${BATS_TEST_DIRNAME}/../scripts/go-build-cache-age.sh"
@@ -56,7 +56,8 @@ work_on_a() {
     && GOOS=darwin GOARCH=arm64 go build -x -o /dev/null ./a
 }
 
-@test "the go command finds all that the job used, and only that, after the prune" {
+# A module with two programs, a and b, for the real go command.
+real_module() {
   export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-p=2 GOMEMLIMIT=2GiB
   mkdir -p "${BATS_TEST_TMPDIR}/module/a" "${BATS_TEST_TMPDIR}/module/b"
   cd "${BATS_TEST_TMPDIR}/module"
@@ -65,6 +66,10 @@ work_on_a() {
   printf 'package main\n\nimport "strings"\n\nfunc up(s string) string { return strings.ToUpper(s) }\n\nfunc main() { println(up("a")) }\n' > a/main.go
   printf 'package main\n\nimport "testing"\n\nfunc TestUp(t *testing.T) {\n\tif up("a") != "A" {\n\t\tt.Fatal("not upper case")\n\t}\n}\n' > a/main_test.go
   printf 'package main\n\nimport (\n\t"encoding/json"\n\t"os"\n)\n\nfunc main() { _ = json.NewEncoder(os.Stdout).Encode("b") }\n' > b/main.go
+}
+
+@test "the go command finds all that the job used, and only that, after the prune" {
+  real_module
 
   # The job that saved the archive.
   mkdir "${GOCACHE}"
@@ -100,6 +105,36 @@ work_on_a() {
   rm "${GO_BUILD_CACHE_MARKER}"
   run bash "${AGE}"
   [[ "${output}" == "Exact hit: "* ]]
+}
+
+@test "an exact hit on a cache older than Go's trim limit still needs no compile" {
+  real_module
+  build_all() { work_on_a && go build -x -o /dev/null ./b; }
+  local trim="${GOCACHE}/trim.txt" six_days_ago=$(( $(date +%s) - 6 * 24 * 60 * 60 ))
+
+  # The archive of the job's own key, saved 6 days ago.
+  mkdir "${GOCACHE}"
+  build_all
+  bash "${PRUNE}"
+  find "${GOCACHE}" -name '*-[ad]' -exec touch -c -d "@${six_days_ago}" {} +
+  echo "${six_days_ago}" > "${trim}"
+  cp -a "${GOCACHE}" "${BATS_TEST_TMPDIR}/unprotected"
+  times="$(find "${GOCACHE}" -name '*-[ad]' -exec stat -c '%n %Y' {} + | sort)"
+
+  run bash "${AGE}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == "Exact hit: "*"Go's own cleanup is off for this job."* ]]
+  [ "$(find "${GOCACHE}" -name '*-[ad]' -exec stat -c '%n %Y' {} + | sort)" = "${times}" ]
+  [ $(( $(date +%s) - $(cat "${trim}") )) -lt 600 ]
+
+  # A go command that uses a part of the cache, then all of the job's work.
+  go build strings
+  [ "$(compiles build_all)" -eq 0 ]
+
+  # Without the protection the first command loses what it does not use.
+  export GOCACHE="${BATS_TEST_TMPDIR}/unprotected"
+  go build strings
+  [ "$(compiles build_all)" -gt 0 ]
 }
 
 @test "entries that keep the reset time go, used and new entries stay" {
@@ -209,6 +244,30 @@ work_on_a() {
   [ "${status}" -eq 0 ]
   [[ "${output}" == "Exact hit: "*"CircleCI skips the save. Nothing deleted."* ]]
   [ -e "${GOCACHE}/aa/aa11-d" ]
+}
+
+@test "an exact hit replaces a trim.txt that is a link, not the file it points to" {
+  saved_cache
+  local other="${GOCACHE}/README"
+  for link in -s -f; do
+    echo "not a time" > "${other}"
+    ln -f "${link}" "${other}" "${GOCACHE}/trim.txt"
+
+    run bash "${AGE}"
+    [ "${status}" -eq 0 ]
+    [ "$(cat "${other}")" = "not a time" ]
+    [[ "$(cat "${GOCACHE}/trim.txt")" =~ ^[0-9]+$ ]]
+  done
+}
+
+@test "a trim.txt that cannot be written does not fail the job" {
+  saved_cache
+  mkdir "${GOCACHE}/trim.txt"
+
+  run bash "${AGE}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == "Exact hit: "* ]]
+  [[ "${output}" != *"cleanup is off"* ]]
 }
 
 @test "a cache from the fallback key is pruned and then is an exact hit for the new key" {
