@@ -91,6 +91,8 @@ work_on_a() {
   echo "${output}"
   [ "${status}" -eq 0 ]
   [ "$(entry_count)" -lt "${before}" ]
+  # In the folder that CircleCI saves, for the next job.
+  [ "$(cat "${fingerprint}")" != "an earlier key" ]
 
   [ "$(compiles work_on_a)" -eq 0 ]
   [ "$(compiles go build -x -o /dev/null ./b)" -gt 0 ]
@@ -208,13 +210,16 @@ work_on_a() {
 @test "a cache from the fallback key is pruned and then is an exact hit for the new key" {
   for input in go.sum "${GO_CACHE_VERSION_FILE}"; do
     saved_cache
+    output bb11 recent
     echo "changed" >> "${input}"
 
     bash "${AGE}"
+    for entry in aa/aa11-d bb/bb11-d; do
+      [ "$(stat -c %Y "${GOCACHE}/${entry}")" = "$(stat -c %Y "${GO_BUILD_CACHE_MARKER}")" ]
+    done
     run bash "${PRUNE}"
     [ "${status}" -eq 0 ]
-    [[ "${output}" == *"Deleted 1 "* ]]
-    [ ! -e "${GOCACHE}/aa/aa11-d" ]
+    [[ "${output}" == *"Deleted 2 "*"kept 0."* ]]
 
     run bash "${AGE}"
     [[ "${output}" == "Exact hit: "* ]]

@@ -33,6 +33,8 @@ if current="$(fingerprint)"; then
   if [[ -f "${saved}" && "$(cat "${saved}")" == "${current}" ]]; then
     exact=true
   fi
+  # Remove it first: a write through a link would change the file it points to.
+  rm -f "${saved}"
   echo "${current}" > "${saved}"
 fi
 
