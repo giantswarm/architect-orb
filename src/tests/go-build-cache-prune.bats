@@ -91,11 +91,15 @@ work_on_a() {
   echo "${output}"
   [ "${status}" -eq 0 ]
   [ "$(entry_count)" -lt "${before}" ]
-  # In the folder that CircleCI saves, for the next job.
-  [ "$(cat "${fingerprint}")" != "an earlier key" ]
 
   [ "$(compiles work_on_a)" -eq 0 ]
   [ "$(compiles go build -x -o /dev/null ./b)" -gt 0 ]
+
+  # The next job has only the cache folder that CircleCI saved.
+  [ "$(cat "${fingerprint}")" != "an earlier key" ]
+  rm "${GO_BUILD_CACHE_MARKER}"
+  run bash "${AGE}"
+  [[ "${output}" == "Exact hit: "* ]]
 }
 
 @test "entries that keep the reset time go, used and new entries stay" {
