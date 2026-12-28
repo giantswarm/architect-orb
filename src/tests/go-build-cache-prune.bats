@@ -26,17 +26,18 @@ entry_count() {
   find "${GOCACHE}" -name '*-[ad]' | wc -l
 }
 
-# The compile commands that the job's work on package a needs.
-compiles_of_a() {
-  {
-    go test -x ./a
-    go list -x -export -compiled ./a
-    GOOS=darwin GOARCH=arm64 go build -x -o /dev/null ./a
-  } 2>&1 | grep -c '/compile ' || true
+# Run a command that must succeed and print how many compile commands it traced.
+compiles() {
+  local trace
+  trace="$("$@" 2>&1)" || { echo "${trace}" >&2; return 1; }
+  grep -c '/compile ' <<< "${trace}" || true
 }
 
-compiles_of_b() {
-  go build -x -o /dev/null ./b 2>&1 | grep -c '/compile ' || true
+# The job's work on package a.
+work_on_a() {
+  go test -x ./a \
+    && go list -x -export -compiled ./a \
+    && GOOS=darwin GOARCH=arm64 go build -x -o /dev/null ./a
 }
 
 @test "the go command finds all that the job used, and only that, after the prune" {
@@ -50,7 +51,7 @@ compiles_of_b() {
 
   # The job that saved the archive.
   mkdir "${GOCACHE}"
-  compiles_of_a
+  work_on_a
   go build -o /dev/null ./b
   # Without trim.txt the next go command runs Go's own trim.
   rm "${GOCACHE}/trim.txt"
@@ -59,7 +60,7 @@ compiles_of_b() {
   restored="$(entry_count)"
   # A comment gives new actions with outputs that the cache already has.
   echo '// changed' >> a/main.go
-  compiles_of_a
+  work_on_a
   [ -f "${GOCACHE}/trim.txt" ]
   [ "$(entry_count)" -ge "${restored}" ]
   before="$(entry_count)"
@@ -69,8 +70,8 @@ compiles_of_b() {
   [ "${status}" -eq 0 ]
   [ "$(entry_count)" -lt "${before}" ]
 
-  [ "$(compiles_of_a)" -eq 0 ]
-  [ "$(compiles_of_b)" -gt 0 ]
+  [ "$(compiles work_on_a)" -eq 0 ]
+  [ "$(compiles go build -x -o /dev/null ./b)" -gt 0 ]
 }
 
 @test "entries that keep the reset time go, used and new entries stay" {

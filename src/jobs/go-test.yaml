@@ -35,8 +35,9 @@ parameters:
     default: false
     description: |
       Save only the Go build cache entries that this job used, instead of all
-      that it restored. The jobs that share the cache must do the same work, or
-      only one of them must save. See
+      that it restored. The jobs that share the cache must all set it, and must
+      do the same work, or the one whose work includes that of the others must
+      save first. See
       https://github.com/giantswarm/architect-orb/blob/main/docs/job/go-build.md#pruning-the-build-cache
     type: boolean
 executor: "architect"

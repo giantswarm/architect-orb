@@ -149,9 +149,14 @@ and `go-test` jobs with the same Go version and `go.sum` share one cache key, an
 the first job that saves a key wins, because CircleCI does not overwrite a cache.
 If that job does less work than another one (fewer architectures, other build
 tags, tests only), the other job compiles the rest again in each run until
-`go.sum` changes. Use the option only when the jobs that share the key do the
-same work, or when only one of them saves, or when the job that does the most
-work always saves first, for example because the others require it.
+`go.sum` changes. So the jobs that share the key must do the same work, or only
+one of them must save: the one whose work includes the work of the others. Both
+jobs always try to save, so make the others require that job; it then saves
+first. A `go-build` job runs all `go-test` steps, so with the same `path`,
+`pre_test_target` and `test_target` its work includes that of a `go-test` job.
+
+Set the option on all jobs that share the key. A job without it that saves first
+saves all that it restored, and the archive continues to grow.
 
 ## Signing
 
