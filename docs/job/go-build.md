@@ -129,7 +129,7 @@ minutes on `large` costs 80 credits.
 
 After a `go.sum` change the job restores the latest cache and saves all of it
 under the new key, together with what it compiled. Go itself deletes only the
-entries that no `go` command used for more than 5 days: it does this at the end
+entries that no `go` command used for about 5 days: it does this at the end
 of a `go` command, at most once a day. So the archive also holds what earlier
 jobs used in the last 5 days, with another `go.sum` or on another branch. That is
 more than one job needs, and it takes longer to restore and to save.
@@ -158,9 +158,11 @@ and does not count as an exact hit.
 After an exact hit the job also writes the current time to `trim.txt` in the build
 cache folder, where Go keeps the time of its last cleanup, so that Go does not
 clean up during the job. The restored files have the times they had at the save
-(observed in CircleCI jobs), and a key never gets a new archive. When the archive is older than 5 days, the first `go`
-command of the job would otherwise delete the entries that it did not use, and
-the next steps would compile them again, in each job until `go.sum` changes.
+(observed in CircleCI jobs), and a key gets no new archive while the old one
+exists. When the archive is older than about 5 days, an early `go` command of the
+job would otherwise delete the entries that it did not use, and the next steps
+would compile them again. This would occur in each job until `go.sum` changes or
+the archive expires.
 
 The limit: the archive then has only what the job that saved it used. `go-build`
 and `go-test` jobs with the same Go version and `go.sum` share one cache key, and

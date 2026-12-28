@@ -101,7 +101,7 @@ real_module() {
   [ "$(compiles go build -x -o /dev/null ./b)" -gt 0 ]
 
   # The next job has only the cache folder that CircleCI saved.
-  [ "$(cat "${fingerprint}")" != "an earlier key" ]
+  grep -q "$(sha256sum < go.sum | cut -d' ' -f1)" "${fingerprint}"
   rm "${GO_BUILD_CACHE_MARKER}"
   run bash "${AGE}"
   [[ "${output}" == "Exact hit: "* ]]
@@ -121,11 +121,13 @@ real_module() {
   cp -a "${GOCACHE}" "${BATS_TEST_TMPDIR}/unprotected"
   times="$(find "${GOCACHE}" -name '*-[ad]' -exec stat -c '%n %Y' {} + | sort)"
 
+  local start="$(date +%s)"
   run bash "${AGE}"
   [ "${status}" -eq 0 ]
   [[ "${output}" == "Exact hit: "*"Go's own cleanup is off for this job."* ]]
   [ "$(find "${GOCACHE}" -name '*-[ad]' -exec stat -c '%n %Y' {} + | sort)" = "${times}" ]
-  [ $(( $(date +%s) - $(cat "${trim}") )) -lt 600 ]
+  [ "$(cat "${trim}")" -ge "${start}" ]
+  [ "$(cat "${trim}")" -le "$(date +%s)" ]
 
   # A go command that uses a part of the cache, then all of the job's work.
   go build strings
@@ -239,6 +241,8 @@ real_module() {
   [ "${status}" -eq 0 ]
   [[ "${output}" == "Exact hit: "*"CircleCI skips its save"* ]]
   [ "$(stat -c '%n %Y' "${GOCACHE}"/aa/*)" = "${times}" ]
+  # The archive had no trim.txt.
+  [[ "$(cat "${GOCACHE}/trim.txt")" =~ ^[0-9]+$ ]]
 
   run bash "${PRUNE}"
   [ "${status}" -eq 0 ]
@@ -267,7 +271,7 @@ real_module() {
   run bash "${AGE}"
   [ "${status}" -eq 0 ]
   [[ "${output}" == "Exact hit: "* ]]
-  [[ "${output}" != *"cleanup is off"* ]]
+  [[ "${output}" == *"Could not write ${GOCACHE}/trim.txt"* ]]
 }
 
 @test "a cache from the fallback key is pruned and then is an exact hit for the new key" {
