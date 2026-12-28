@@ -144,6 +144,15 @@ the cache before and after. The cache keys and the module cache do not change.
     prune_build_cache: true
 ```
 
+A job that restores the cache of its own key (the same `go.sum` and Go version)
+does neither step, because CircleCI writes each key one time and skips the save.
+So a job that always gets such an exact hit, because another job saves first,
+does not pay for the two scans of the cache. To find an exact hit, the job
+compares `go.sum` and the Go version with a fingerprint that the job that saved
+the archive wrote to `architect-cache-fingerprint.txt` in the build cache folder.
+An archive that was saved without the option has no fingerprint, or an old one,
+and does not count as an exact hit.
+
 The limit: the archive then has only what the job that saved it used. `go-build`
 and `go-test` jobs with the same Go version and `go.sum` share one cache key, and
 the first job that saves a key wins, because CircleCI does not overwrite a cache.

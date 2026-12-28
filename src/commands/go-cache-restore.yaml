@@ -23,6 +23,8 @@ steps:
       keys:
         - go-build-go-mod-v1-{{ checksum "go.sum" }}
         - go-build-go-mod-v1-
+  # go-build-cache-age.sh and go-build-cache-prune.sh fingerprint the inputs of
+  # this key (fingerprint()): change them together.
   - restore_cache:
       name: Restore Go build cache
       keys:

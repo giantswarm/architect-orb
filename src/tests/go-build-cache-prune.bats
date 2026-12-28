@@ -8,6 +8,22 @@ setup() {
   PRUNE="${BATS_TEST_DIRNAME}/../scripts/go-build-cache-prune.sh"
   export GOCACHE="${BATS_TEST_TMPDIR}/go-build"
   export GO_BUILD_CACHE_MARKER="${BATS_TEST_TMPDIR}/marker"
+  # The two inputs of the cache key.
+  export GO_CACHE_VERSION_FILE="${BATS_TEST_TMPDIR}/go-cache-version"
+  echo "go version go1.27.4 linux/amd64" > "${GO_CACHE_VERSION_FILE}"
+  mkdir "${BATS_TEST_TMPDIR}/project"
+  cd "${BATS_TEST_TMPDIR}/project"
+  echo "example.test/dep v1.0.0 h1:one" > go.sum
+}
+
+# A cache as the job that has the current key saves it, with one entry that is
+# older than any reset time.
+saved_cache() {
+  output aa11 old
+  bash "${AGE}"
+  bash "${PRUNE}"
+  output aa11 old
+  touch -d "2020-01-01 00:00:00" "${GOCACHE}/aa/aa11-d"
 }
 
 # An output entry: output <hash> <content>
@@ -45,6 +61,7 @@ work_on_a() {
   mkdir -p "${BATS_TEST_TMPDIR}/module/a" "${BATS_TEST_TMPDIR}/module/b"
   cd "${BATS_TEST_TMPDIR}/module"
   printf 'module example.test/prune\n\ngo 1.24\n' > go.mod
+  : > go.sum
   printf 'package main\n\nimport "strings"\n\nfunc up(s string) string { return strings.ToUpper(s) }\n\nfunc main() { println(up("a")) }\n' > a/main.go
   printf 'package main\n\nimport "testing"\n\nfunc TestUp(t *testing.T) {\n\tif up("a") != "A" {\n\t\tt.Fatal("not upper case")\n\t}\n}\n' > a/main_test.go
   printf 'package main\n\nimport (\n\t"encoding/json"\n\t"os"\n)\n\nfunc main() { _ = json.NewEncoder(os.Stdout).Encode("b") }\n' > b/main.go
@@ -55,6 +72,10 @@ work_on_a() {
   go build -o /dev/null ./b
   # Without trim.txt the next go command runs Go's own trim.
   rm "${GOCACHE}/trim.txt"
+  # The fingerprint of an earlier key, older than the limit of that trim.
+  local fingerprint="${GOCACHE}/architect-cache-fingerprint.txt"
+  echo "an earlier key" > "${fingerprint}"
+  touch -d "2020-01-01 00:00:00" "${fingerprint}"
 
   bash "${AGE}"
   restored="$(entry_count)"
@@ -64,6 +85,7 @@ work_on_a() {
   [ -f "${GOCACHE}/trim.txt" ]
   [ "$(entry_count)" -ge "${restored}" ]
   before="$(entry_count)"
+  [ "$(cat "${fingerprint}")" = "an earlier key" ]
 
   run bash "${PRUNE}"
   echo "${output}"
@@ -165,4 +187,66 @@ work_on_a() {
   run bash "${PRUNE}"
   [ "${status}" -eq 0 ]
   [ -e "${GOCACHE}/aa/aa11-d" ]
+}
+
+@test "an exact hit leaves the entry times as they are and deletes nothing" {
+  saved_cache
+  local times
+  times="$(stat -c '%n %Y' "${GOCACHE}"/aa/*)"
+
+  run bash "${AGE}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == "Exact hit: "*"CircleCI skips its save"* ]]
+  [ "$(stat -c '%n %Y' "${GOCACHE}"/aa/*)" = "${times}" ]
+
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == "Exact hit: "*"CircleCI skips the save. Nothing deleted."* ]]
+  [ -e "${GOCACHE}/aa/aa11-d" ]
+}
+
+@test "a cache from the fallback key is pruned and then is an exact hit for the new key" {
+  for input in go.sum "${GO_CACHE_VERSION_FILE}"; do
+    saved_cache
+    echo "changed" >> "${input}"
+
+    bash "${AGE}"
+    run bash "${PRUNE}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"Deleted 1 "* ]]
+    [ ! -e "${GOCACHE}/aa/aa11-d" ]
+
+    run bash "${AGE}"
+    [[ "${output}" == "Exact hit: "* ]]
+  done
+}
+
+@test "a go.sum that changes after an exact hit gives the archive the new fingerprint" {
+  saved_cache
+  bash "${AGE}"
+  echo "changed" >> go.sum
+
+  run bash "${PRUNE}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"Exact hit"* ]]
+  [ -e "${GOCACHE}/aa/aa11-d" ]
+
+  run bash "${AGE}"
+  [[ "${output}" == "Exact hit: "* ]]
+}
+
+@test "without go.sum or the Go version file the cache is pruned and is no exact hit" {
+  for input in go.sum "${GO_CACHE_VERSION_FILE}"; do
+    saved_cache
+    mv "${input}" "${BATS_TEST_TMPDIR}/away"
+
+    run bash "${AGE}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" != *"Exact hit"* ]]
+    run bash "${PRUNE}"
+    [ "${status}" -eq 0 ]
+    [ ! -e "${GOCACHE}/aa/aa11-d" ]
+
+    mv "${BATS_TEST_TMPDIR}/away" "${input}"
+  done
 }
