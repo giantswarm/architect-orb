@@ -177,9 +177,10 @@ Always run:
 
 Limits:
 
-- The build must not need files that `test_target` writes or changes, for example
-  generated code or its own flags in `.ldflags`. Write these files in
-  `pre_test_target`.
+- The build must not need files that `test_target` writes or changes. Generate code
+  in `pre_test_target` instead. This does not work for link flags: the job writes
+  `.ldflags` after `pre_test_target`. Do not use `skip_checks_file` when the build
+  needs flags that `test_target` adds to `.ldflags`.
 - The vulnerability scan can still fail the job.
 - The job can save caches without the test parts. CircleCI writes each cache key
   one time. When this job is the first one that saves the key of its `go.sum`, the
