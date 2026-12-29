@@ -55,6 +55,15 @@ parameters:
     description: |
       Executes the requested Makefile target.
     type: string
+  skip_checks_file:
+    default: ""
+    description: |
+      Path of a file that an earlier step of this job writes, for example a
+      pre-step. When its first word is the id of the running job
+      (`CIRCLE_WORKFLOW_JOB_ID`), the job builds without the tests and checks
+      that already passed. In each other case all checks run. See
+      https://github.com/giantswarm/architect-orb/blob/main/docs/job/go-build.md#skipping-checks-that-already-passed
+    type: string
   tags:
     default: ""
     description: |
@@ -111,6 +120,7 @@ steps:
       pre_test_target: << parameters.pre_test_target >>
       tags: << parameters.tags >>
       test_target: << parameters.test_target >>
+      skip_checks_file: << parameters.skip_checks_file >>
       architectures: << parameters.architectures >>
       build_concurrency: << parameters.build_concurrency >>
       sign: << parameters.sign >>

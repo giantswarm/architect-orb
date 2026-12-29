@@ -3,7 +3,7 @@
 Builds Go binaries for one or more target architectures in a single job and persists them to the workspace.
 
 **How it works:**
-- Runs [`go-test`](go-test.md) (with optional `pre_test_target` and `test_target`), including its [`gosec` scan](go-test.md#security-scanning-with-gosec).
+- Runs [`go-test`](go-test.md) (with optional `pre_test_target` and `test_target`), including its [`gosec` scan](go-test.md#security-scanning-with-gosec). A job whose checks already passed [can skip most of it](#skipping-checks-that-already-passed).
 - Loops over each entry in `architectures` and runs `go build` cross-compiled for that GOOS/GOARCH.
 - Each binary is named `<binary>-<GOOS>-<GOARCH>`. For `linux/amd64` (when included), a copy is also written to `<binary>` for backward compatibility.
 - The resolved architecture list is written to `.platforms` in the workspace so `push-to-registries` can auto-derive `--platform`.
@@ -16,6 +16,7 @@ Builds Go binaries for one or more target architectures in a single job and pers
 - `pre_test_target`: Makefile target to run before tests/lints (optional).
 - `tags`: Additional Go build tags (optional).
 - `test_target`: Makefile target to run for tests (optional).
+- `skip_checks_file`: Path of a file that lets the job build without the tests and checks that already passed (default: empty, all checks run). See [Skipping checks that already passed](#skipping-checks-that-already-passed).
 - `build_concurrency`: Maximum number of architectures to compile concurrently. `"1"` (default) builds sequentially; `"auto"` uses the executor's CPUs (its cgroup CPU quota where one is set); an integer caps it. See [Build speed and concurrency](#build-speed-and-concurrency).
 - `resource_class`: CircleCI resource class for the job.
 - `clone_depth`: Commits to keep in local git history after checkout (default: `1`, i.e. CircleCI's default shallow clone). Use `0` for full history. Greater than `1` deepens to that many commits. Set to `0` when build steps rely on `git log` / `git rev-list` (e.g. `go generate` embedding the commit SHA of the last change to a template).
@@ -123,6 +124,68 @@ minutes on `large` costs 80 credits.
     resource_class: large
     build_concurrency: "4"
 ```
+
+## Skipping checks that already passed
+
+A release tag often has the same files as a commit whose checks already passed.
+With `skip_checks_file`, the job can then build without a second run of these
+checks. The job decides this at run time, from a file that an earlier step of the
+same job writes.
+
+```yaml
+- architect/go-build:
+    binary: myapp
+    skip_checks_file: /tmp/checks-passed
+    pre-steps:
+      - run:
+          name: Allow the build without checks
+          # Replace this condition with your own proof that the checks passed.
+          command: |
+            if my-proof-that-the-checks-passed; then
+              echo "${CIRCLE_WORKFLOW_JOB_ID}" > /tmp/checks-passed
+            fi
+```
+
+The contract of the file:
+
+- The first word is the id of the running job, `CIRCLE_WORKFLOW_JOB_ID`. The job
+  ignores the words after it, so the file can also say which files were tested.
+- In each other case all checks run: no file, an empty file, the id of another
+  job, no job id, or a file that the job cannot read. The file alone is not
+  sufficient, because a cache or a workspace can bring a copy from another job.
+- Use an absolute path outside the working directory. A pre-step runs before the
+  checkout, and a new file in the working directory gives the binary a `+dirty`
+  version.
+- The job does not verify that the checks passed. The step that writes the file
+  is responsible for that.
+
+Skipped (each step prints a line that says so):
+
+- the check that `go.mod` and `go.sum` are tidy
+- the check for non-ASCII file names
+- `goimports` and `gofmt`
+- the unit tests (`test_target` or `go test`)
+- `gosec`
+
+Always run:
+
+- `pre_test_target`
+- the step that writes `.ldflags`, so the binaries get the same link flags
+- the [`nancy` vulnerability scan](go-test.md#dependency-scanning-with-nancy),
+  because a new vulnerability can become known after the checks passed
+- the build, the signing, and the workspace and cache steps
+
+Limits:
+
+- The build must not need files that `test_target` writes or changes, for example
+  generated code or its own flags in `.ldflags`. Write these files in
+  `pre_test_target`.
+- The vulnerability scan can still fail the job.
+- The job can save caches without the test parts. CircleCI writes each cache key
+  one time. When this job is the first one that saves the key of its `go.sum`, the
+  Go build cache has no new compiled test code, and the module cache can miss
+  modules that only the tests need. Later jobs with the same key then compile and
+  download these again, until `go.sum` changes or the cache expires.
 
 ## Signing
 
