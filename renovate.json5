@@ -192,5 +192,11 @@
       ],
       groupName: 'kyverno',
     },
+    {
+      // cliff.toml skips `chore` commits, so a chore-typed update is never released on its own.
+      description: 'Release the orb when an executor image is updated',
+      matchFileNames: ['src/executors/**'],
+      semanticCommitType: 'fix',
+    },
   ],
 }
