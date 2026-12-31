@@ -23,14 +23,17 @@ jobs:
 workflows:
   catalog_build:
     jobs:
+      # The branch protection requires the names `lint` and `pack`.
       - orb-tools/lint:
+          name: lint
           filters:
             tags:
               only: /.*/
 
       - orb-tools/pack:
+          name: pack
           requires:
-            - "orb-tools/lint"
+            - lint
           filters:
             tags:
               only: /.*/
@@ -61,7 +64,7 @@ workflows:
           # gives a stable per-branch reference for testing in consuming repos.
           dev_tags: dev:${CIRCLE_SHA1},dev:alpha,dev:${CIRCLE_BRANCH}
           requires:
-            - "orb-tools/pack"
+            - pack
             - test
             - executors-agree
           filters:
@@ -78,7 +81,7 @@ workflows:
           circleci_token: CIRCLECI_DEV_API_TOKEN
           pub_type: production
           requires:
-            - "orb-tools/pack"
+            - pack
             - test
             - executors-agree
           filters:
