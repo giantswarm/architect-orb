@@ -19,6 +19,7 @@ Builds Go binaries for one or more target architectures in a single job and pers
 - `build_concurrency`: Maximum number of architectures to compile concurrently. `"1"` (default) builds sequentially; `"auto"` uses the executor's CPUs (its cgroup CPU quota where one is set); an integer caps it. See [Build speed and concurrency](#build-speed-and-concurrency).
 - `resource_class`: CircleCI resource class for the job.
 - `clone_depth`: Commits to keep in local git history after checkout (default: `1`, i.e. CircleCI's default shallow clone). Use `0` for full history. Greater than `1` deepens to that many commits. Set to `0` when build steps rely on `git log` / `git rev-list` (e.g. `go generate` embedding the commit SHA of the last change to a template).
+- `prune_build_cache`: Save only the Go build cache entries that the job used (default: `false`). See [Pruning the build cache](#pruning-the-build-cache).
 - `sign`: Sign each produced binary with cosign keyless OIDC (default: `true`). Public repos only — private repos are skipped at runtime. See [Signing](#signing).
 
 ## Example usage
@@ -123,6 +124,59 @@ minutes on `large` costs 80 credits.
     resource_class: large
     build_concurrency: "4"
 ```
+
+### Pruning the build cache
+
+After a `go.sum` change the job restores the latest cache and saves all of it
+under the new key, together with what it compiled. Go itself deletes only the
+entries that no `go` command used for about 5 days: it does this at the end
+of a `go` command, at most once a day. So the archive also holds what earlier
+jobs used in the last 5 days, with another `go.sum` or on another branch. That is
+more than one job needs, and it takes longer to restore and to save.
+
+`prune_build_cache: true` saves only what the job used. After the restore, the
+job gives all build cache entries a time of 2 days ago. Go gives the current time
+to each entry that it uses. Before the save, the job deletes the entries that
+still have the old time, and prints how many it deleted and kept, and the size of
+the cache before and after. The cache keys and the module cache do not change.
+
+```yaml
+- architect/go-build:
+    binary: myapp
+    prune_build_cache: true
+```
+
+A job that restores the cache of its own key (the same `go.sum` and Go version)
+does neither step, because CircleCI writes each key one time and skips the save.
+So a job that always gets such an exact hit, because another job saves first,
+does not pay for the two scans of the cache. To find an exact hit, the job
+compares `go.sum` and the Go version with a fingerprint that the job that saved
+the archive wrote to `architect-cache-fingerprint.txt` in the build cache folder.
+An archive that was saved without the option has no fingerprint, or an old one,
+and does not count as an exact hit.
+
+After an exact hit the job also writes the current time to `trim.txt` in the build
+cache folder, where Go keeps the time of its last cleanup, so that Go does not
+clean up during the job. The restored files have the times they had at the save
+(observed in CircleCI jobs), and a key gets no new archive while the old one
+exists. When the archive is older than about 5 days, an early `go` command of the
+job would otherwise delete the entries that it did not use, and the next steps
+would compile them again. This would occur in each job until `go.sum` changes or
+the archive expires.
+
+The limit: the archive then has only what the job that saved it used. `go-build`
+and `go-test` jobs with the same Go version and `go.sum` share one cache key, and
+the first job that saves a key wins, because CircleCI does not overwrite a cache.
+If that job does less work than another one (fewer architectures, other build
+tags, tests only), the other job compiles the rest again in each run until
+`go.sum` changes. So the jobs that share the key must do the same work, or only
+one of them must save: the one whose work includes the work of the others. Both
+jobs always try to save, so make the others require that job; it then saves
+first. A `go-build` job runs all `go-test` steps, so with the same `path`,
+`pre_test_target` and `test_target` its work includes that of a `go-test` job.
+
+Set the option on all jobs that share the key. A job without it that saves first
+saves all that it restored, also what this `go.sum` does not need.
 
 ## Signing
 

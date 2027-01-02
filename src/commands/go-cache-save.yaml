@@ -1,9 +1,24 @@
+parameters:
+  prune_build_cache:
+    default: false
+    description: |
+      Delete the Go build cache entries that the job did not use before the
+      cache is saved. Needs `go-cache-restore` with the same option.
+    type: boolean
 steps:
   - save_cache:
       name: Save Go module cache
       key: go-build-go-mod-v1-{{ checksum "go.sum" }}
       paths:
         - "/go/pkg/mod"
+  - when:
+      condition: << parameters.prune_build_cache >>
+      steps:
+        - run:
+            name: "architect/go-cache-save: Delete the unused Go build cache entries"
+            command: <<include(scripts/go-build-cache-prune.sh)>>
+  # go-build-cache-age.sh and go-build-cache-prune.sh fingerprint the inputs of
+  # this key (fingerprint()): change them together.
   - save_cache:
       name: Save Go build cache
       key: go-build-cache-v3-{{ checksum "/tmp/go-cache-version" }}-{{ checksum "go.sum" }}
