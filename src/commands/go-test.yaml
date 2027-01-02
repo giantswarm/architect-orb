@@ -14,10 +14,29 @@ parameters:
     description: |
       Executes the requested Makefile target.
     type: string
+  skip_checks_file:
+    default: ""
+    description: |
+      Path of a file that an earlier step of the job writes. When its first word
+      is the id of the running job (`CIRCLE_WORKFLOW_JOB_ID`), the tidy, file
+      name, goimports and gofmt checks, the unit tests and gosec are skipped. In
+      each other case all checks run.
+    type: string
 steps:
   # We set `CGO_ENABLED=0` because the `architect` Docker image does not have a C compiler. Most cases
   # should work without cgo.
 
+  # The checks below compare GO_TEST_SKIP_CHECKS_JOB, which this step exports,
+  # with the id of the running job. This step runs first, so that no code of the
+  # repository can write the file before it is read.
+  - when:
+      condition: <<parameters.skip_checks_file>>
+      steps:
+        - run:
+            name: "architect/go-test: Decide if the checks are skipped"
+            environment:
+              PARAM_SKIP_CHECKS_FILE: <<parameters.skip_checks_file>>
+            command: <<include(scripts/go-test-skip-checks.sh)>>
   - when:
       condition: <<parameters.pre_test_target>>
       steps:
@@ -71,6 +90,10 @@ steps:
   - run:
       name: Check for non-ASCII characters in file names
       command: |
+        if [[ -n "${CIRCLE_WORKFLOW_JOB_ID:-}" && "${GO_TEST_SKIP_CHECKS_JOB:-}" == "${CIRCLE_WORKFLOW_JOB_ID}" ]]; then
+          echo "Skipped the check for non-ASCII file names: skip_checks_file names this job, so its checks already passed."
+          exit 0
+        fi
         checked=0
         non_ascii=0
         for entry in $(find -L)
@@ -86,6 +109,10 @@ steps:
   - run:
       name: Check if Go code is formatted according to goimports
       command: |
+        if [[ -n "${CIRCLE_WORKFLOW_JOB_ID:-}" && "${GO_TEST_SKIP_CHECKS_JOB:-}" == "${CIRCLE_WORKFLOW_JOB_ID}" ]]; then
+          echo "Skipped goimports: skip_checks_file names this job, so its checks already passed."
+          exit 0
+        fi
         go install golang.org/x/tools/cmd/goimports@latest && \
         if [[ -n $(goimports -local github.com/${CIRCLE_PROJECT_USERNAME}/${CIRCLE_PROJECT_REPONAME} -l .) ]];
         then
@@ -94,6 +121,10 @@ steps:
   - run:
       name: Check if code structure differs from gofmt's
       command: |
+        if [[ -n "${CIRCLE_WORKFLOW_JOB_ID:-}" && "${GO_TEST_SKIP_CHECKS_JOB:-}" == "${CIRCLE_WORKFLOW_JOB_ID}" ]]; then
+          echo "Skipped gofmt: skip_checks_file names this job, so its checks already passed."
+          exit 0
+        fi
         test -z $(gofmt -l .) || gofmt -d .
   - when:
       condition: <<parameters.test_target>>
@@ -103,6 +134,10 @@ steps:
             environment:
               CGO_ENABLED: "0"
             command: |
+              if [[ -n "${CIRCLE_WORKFLOW_JOB_ID:-}" && "${GO_TEST_SKIP_CHECKS_JOB:-}" == "${CIRCLE_WORKFLOW_JOB_ID}" ]]; then
+                echo "Skipped the unit tests: skip_checks_file names this job, so its checks already passed."
+                exit 0
+              fi
               make <<parameters.test_target>>
   - unless:
       condition: <<parameters.test_target>>
@@ -112,12 +147,20 @@ steps:
             environment:
               CGO_ENABLED: "0"
             command: |
+              if [[ -n "${CIRCLE_WORKFLOW_JOB_ID:-}" && "${GO_TEST_SKIP_CHECKS_JOB:-}" == "${CIRCLE_WORKFLOW_JOB_ID}" ]]; then
+                echo "Skipped the unit tests: skip_checks_file names this job, so its checks already passed."
+                exit 0
+              fi
               go test -ldflags "$(cat .ldflags)" ./...
   - run:
       name: "architect/go-test: Run gosec on non test files"
       environment:
         CGO_ENABLED: "0"
       command: |
+        if [[ -n "${CIRCLE_WORKFLOW_JOB_ID:-}" && "${GO_TEST_SKIP_CHECKS_JOB:-}" == "${CIRCLE_WORKFLOW_JOB_ID}" ]]; then
+          echo "Skipped gosec: skip_checks_file names this job, so its checks already passed."
+          exit 0
+        fi
         # The repo's `.golangci.yml` is read so its reviewed gosec exclusions apply.
         # `--enable-only` keeps this gosec-only; `--enable` would merge into the
         # config's enable list and pull in other linters. The rest pin gate mechanics
@@ -129,6 +172,15 @@ steps:
           --issues-exit-code=1 \
           --new=false --new-from-rev= --new-from-patch= --new-from-merge-base= \
           --max-issues-per-linter=0 --max-same-issues=0
+  # The decision is for this call only: a job can call the command again for
+  # another Go module, with another file or without one.
+  - when:
+      condition: <<parameters.skip_checks_file>>
+      steps:
+        - run:
+            name: "architect/go-test: Clear the decision to skip the checks"
+            command: |
+              echo "unset GO_TEST_SKIP_CHECKS_JOB" >> "${BASH_ENV}"
   # nancy caches each package's report for 12 hours. Keeping that cache across
   # builds spends Sonatype Guide credits once per package and 12-hour window
   # instead of once per build, and lets a build whose packages are all cached

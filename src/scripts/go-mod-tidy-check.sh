@@ -14,7 +14,15 @@
 #
 # An untidy module is no tidy failure: tidy succeeds, rewrites go.mod or
 # go.sum, and `git diff --exit-code` fails the step on the first attempt.
+#
+# go-test-skip-checks.sh exports GO_TEST_SKIP_CHECKS_JOB when the checks of this
+# job already passed.
 set -euo pipefail
+
+if [[ -n "${CIRCLE_WORKFLOW_JOB_ID:-}" && "${GO_TEST_SKIP_CHECKS_JOB:-}" == "${CIRCLE_WORKFLOW_JOB_ID}" ]]; then
+  echo "Skipped the go.mod and go.sum check: skip_checks_file names this job, so its checks already passed."
+  exit 0
+fi
 
 attempts="${GO_MOD_TIDY_ATTEMPTS:-3}"
 delay="${GO_MOD_TIDY_BACKOFF:-10}"

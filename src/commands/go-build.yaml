@@ -16,6 +16,8 @@
 #   pre_test_target: Makefile target to run before tests/lints (optional).
 #   tags: Additional Go build tags (optional).
 #   test_target: Makefile target to run for tests (optional).
+#   skip_checks_file: File that names the running job when its tests and checks already passed
+#       (optional).
 #   build_concurrency: Max architectures to compile concurrently ("1" = sequential, "auto" = the
 #       executor's CPUs, from its cgroup CPU quota).
 
@@ -39,6 +41,12 @@ parameters:
     default: ""
     description: |
       Executes the requested Makefile target.
+    type: string
+  skip_checks_file:
+    default: ""
+    description: |
+      Path of a file that an earlier step of the job writes. When its first word
+      is the id of the running job, `go-test` skips the tests and most checks.
     type: string
   architectures:
     default: "linux/amd64,linux/arm64"
@@ -83,6 +91,7 @@ steps:
       path: <<parameters.path>>
       pre_test_target: <<parameters.pre_test_target>>
       test_target: <<parameters.test_target>>
+      skip_checks_file: <<parameters.skip_checks_file>>
   - run:
       name: Resolve the compile parallelism
       environment:
